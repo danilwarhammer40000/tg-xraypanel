@@ -1,5 +1,17 @@
 # Changelog vs. оригинального репозитория
 
+## 🆕 v3.17 — JSON-профиль для Incy: автовыбор входа и маршрутизация внутри профиля
+
+`"json": true` в `xray.json` → `subscription` (по умолчанию выключено, поведение прежнее):
+- `core/subscription.py`: `build_full_configs` собирает массив полных конфигов Xray «⚡ Авто» (leastLoad +
+  burstObservatory по всем входам) + по конфигу на вход; российские домены напрямую, UDP/443 режется, без `policy`;
+- `publish()` пишет `<json_dir>/<токен>.json` рядом с обычными файлами, удаляет файлы отозванных клиентов
+  и доставляет отдельную папку своим rsync (`json_push` выводится из `push`); результат дополнен
+  `json_written`/`json_removed`, только когда опция включена;
+- `sub-host/sub-https.conf.example`: `map $http_user_agent $jprefix` отдаёт JSON только Incy,
+  остальные клиенты получают прежние ссылки; `SETUP.md`, раздел 5.
+Тесты: `test_subscription.py` (+15).
+
 ## 🆕 v3.16 — перенос внешних клиентов в базу панели (ведомые и сроки)
 
 `core/users_import.py` + `xray_cli users-template | import-users [--apply] [--allow-expired]`:

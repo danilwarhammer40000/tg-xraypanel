@@ -27,7 +27,7 @@ SERVER = {
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for name in ("SUB_DOMAIN", "SUB_DIR", "SUB_PUSH"):
+    for name in ("SUB_DOMAIN", "SUB_DIR", "SUB_PUSH", "SUB_JSON_DIR", "SUB_JSON_PUSH"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -280,6 +280,192 @@ def test_missing_rsync_is_reported_not_crashed(tmp_path):
 
     with pytest.raises(sub.SubscriptionError):
         run_publish(tmp_path, {"a": {"uuid": U1, "token": T1}}, {"a": U1}, run=run, push=["h:/s/"])
+
+
+# ---------------- JSON profile for INCY ----------------
+
+def json_confs(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_json_is_off_by_default_and_its_settings_have_sane_defaults(tmp_path):
+    cfg = cfg_for(tmp_path)
+    assert cfg["json"] is False
+    assert cfg["json_dir"] == os.path.join(str(tmp_path), "sub-json")
+    assert cfg["json_push"] == []
+    assert cfg["block_quic"] is True and cfg["direct"][0] == "geosite:private"
+    assert cfg_for(tmp_path, json=True)["json"] is True
+    assert cfg_for(tmp_path, json="yes")["json"] is False        # only a real true switches it on
+    assert cfg_for(tmp_path, block_quic=False)["block_quic"] is False
+    assert cfg_for(tmp_path, direct=["domain:a.ru", "domain:b.ru"])["direct"] == ["domain:a.ru", "domain:b.ru"]
+
+
+def test_json_push_is_derived_from_the_subscription_push_or_set_explicitly(tmp_path, monkeypatch):
+    assert cfg_for(tmp_path, push=["sub@h:/var/www/sub/s/", "/var/www/sub/s"])["json_push"] == [
+        "sub@h:/var/www/sub/json/", "/var/www/sub/json/"]
+    assert cfg_for(tmp_path, push=["sub@h:/somewhere/else/"])["json_push"] == []
+    assert cfg_for(tmp_path, push=["sub@h:/var/www/sub/s/"], json_push=["x:/j/"])["json_push"] == ["x:/j/"]
+    monkeypatch.setenv("SUB_JSON_PUSH", "e:/1/ f:/2/")
+    monkeypatch.setenv("SUB_JSON_DIR", "/tmp/jj")
+    cfg = cfg_for(tmp_path, json_push=["x:/j/"])
+    assert cfg["json_push"] == ["e:/1/", "f:/2/"] and cfg["json_dir"] == "/tmp/jj"
+
+
+def full_configs(tmp_path, entries, **sub_conf):
+    cfg = cfg_for(tmp_path, **sub_conf)
+    return sub.build_full_configs(U1, entries, SERVER, sub.build_extra(SERVER, cfg), cfg)
+
+
+def test_several_entries_give_an_auto_balancer_plus_one_config_per_entry(tmp_path):
+    entries = [("y-dom", "cdn.test", "cdn.test"), ("pool-ip1", "1.1.1.1", "cdn.test"),
+               ("pool-ip2", "2.2.2.2", "cdn.test")]
+    confs = full_configs(tmp_path, entries)
+    assert [c["remarks"] for c in confs] == ["\u26a1 \u0410\u0432\u0442\u043e", "y-dom", "pool-ip1", "pool-ip2"]
+
+    auto = confs[0]
+    proxies = [o for o in auto["outbounds"] if o["tag"].startswith("proxy-")]
+    assert [o["settings"]["vnext"][0]["address"] for o in proxies] == ["cdn.test", "1.1.1.1", "2.2.2.2"]
+    balancer = auto["routing"]["balancers"][0]
+    assert balancer["strategy"]["type"] == "leastLoad" and balancer["selector"] == ["proxy-"]
+    assert auto["routing"]["rules"][-1] == {"type": "field", "network": "tcp,udp", "balancerTag": "auto"}
+    assert auto["burstObservatory"]["subjectSelector"] == ["proxy-"]
+
+    for i, (conf, ip) in enumerate(zip(confs[1:], ["cdn.test", "1.1.1.1", "2.2.2.2"]), start=1):
+        tag = f"proxy-{i}"                                        # a single keeps its own tag, self-consistent
+        assert "balancers" not in conf["routing"] and "burstObservatory" not in conf
+        assert [o["tag"] for o in conf["outbounds"]] == [tag, "direct", "block"]
+        assert conf["outbounds"][0]["settings"]["vnext"][0]["address"] == ip
+        assert conf["routing"]["rules"][-1] == {"type": "field", "network": "tcp,udp", "outboundTag": tag}
+
+
+def test_a_single_entry_has_no_balancer(tmp_path):
+    confs = full_configs(tmp_path, [("xray", "198.51.100.9", "cdn.test")])
+    assert [c["remarks"] for c in confs] == ["xray"]
+    assert sub.build_full_configs(U1, [], SERVER, {}, cfg_for(tmp_path)) == []
+
+
+def test_profile_carries_the_client_identity_the_transport_and_no_policy(tmp_path):
+    conf = full_configs(tmp_path, [("xray", "198.51.100.9", "cdn.test")], uplink_get=True, xmux=True)[0]
+    ob = conf["outbounds"][0]
+    user = ob["settings"]["vnext"][0]["users"][0]
+    assert user == {"id": U1, "encryption": SERVER["encryption"]}
+    ss = ob["streamSettings"]
+    assert ss["network"] == "xhttp" and ss["tlsSettings"]["serverName"] == "cdn.test"
+    xs = ss["xhttpSettings"]
+    assert xs["path"] == SERVER["path"] and xs["host"] == "cdn.test" and xs["mode"] == "packet-up"
+    assert xs["extra"]["xPaddingKey"] == "k5e9394" and xs["extra"]["uplinkHTTPMethod"] == "GET"
+    assert "xmux" in xs["extra"]
+    assert "policy" not in conf                                   # no app-side bufferSize / levels
+    ports = {(i["protocol"], i["port"]) for i in conf["inbounds"]}
+    assert ports == {("socks", 10808), ("http", 10809)}           # the ports INCY expects
+
+
+def test_routing_sends_ru_domains_direct_and_drops_quic(tmp_path):
+    rules = full_configs(tmp_path, [("a", "1.1.1.1", "h"), ("b", "2.2.2.2", "h")])[0]["routing"]["rules"]
+    assert rules[0]["outboundTag"] == "direct" and rules[0]["ip"] == ["77.88.8.8/32"]
+    domains = next(r for r in rules if "domain" in r)
+    assert domains["outboundTag"] == "direct" and "geosite:private" in domains["domain"]
+    assert any(r.get("network") == "udp" and r.get("port") == "443" and r["outboundTag"] == "block" for r in rules)
+
+    rules = full_configs(tmp_path, [("a", "1.1.1.1", "h")], block_quic=False)[0]["routing"]["rules"]
+    assert not any(r.get("port") == "443" for r in rules)
+
+
+def test_every_endpoint_keeps_its_own_host_in_the_profile(tmp_path):
+    cfg = cfg_for(tmp_path, endpoints=[{"label": "a", "host": "one.test", "mode": "domain"},
+                                       {"label": "b", "host": "two.test", "mode": "9.9.9.9"}])
+    addrs = sub.resolve_endpoints(cfg["endpoints"], cfg, {})
+    entries = sub.endpoint_entries(cfg["endpoints"], addrs)
+    assert entries == [("a-dom", "one.test", "one.test"), ("b-ip1", "9.9.9.9", "two.test")]
+    hosts = [c["outbounds"][0]["streamSettings"]["tlsSettings"]["serverName"]
+             for c in sub.build_full_configs(U1, entries, SERVER, {}, cfg)[1:]]
+    assert hosts == ["one.test", "two.test"]
+
+
+def test_links_and_profile_agree_on_the_entry_points(tmp_path):
+    cfg = cfg_for(tmp_path, endpoints=[{"label": "y", "host": "cdn.test", "mode": "domain"},
+                                       {"label": "pool", "host": "cdn.test", "mode": "1.1.1.1,2.2.2.2"}])
+    addrs = sub.resolve_endpoints(cfg["endpoints"], cfg, {})
+    extra = sub.build_extra(SERVER, cfg)
+    links = sub.build_links(U1, cfg["endpoints"], addrs, SERVER, extra)
+    entries = sub.endpoint_entries(cfg["endpoints"], addrs)
+    assert [unquote(urlparse(l).fragment) for l in links] == [e[0] for e in entries]
+    assert [urlparse(l).hostname for l in links] == [e[1] for e in entries]
+
+
+def test_publish_writes_json_only_when_enabled(tmp_path):
+    clients = {"a": {"uuid": U1, "token": T1}}
+    res = run_publish(tmp_path, clients, {"a": U1})
+    assert res == {"enabled": True, "written": 1, "removed": 0, "kept": 1}   # unchanged contract
+    assert not os.path.exists(tmp_path / "sub-json")
+
+
+def test_publish_writes_one_json_per_client_in_a_separate_folder(tmp_path):
+    clients = {"a": {"uuid": U1, "token": T1}, "b": {"uuid": U2, "token": T2}}
+    res = run_publish(tmp_path, clients, {"a": U1, "b": U2}, json=True)
+    assert res["json_written"] == 2 and res["json_removed"] == 0 and res["written"] == 2
+    assert sorted(os.listdir(tmp_path / "sub-json")) == [T1 + ".json", T2 + ".json"]
+    assert sorted(os.listdir(tmp_path / "sub-out")) == [T1, T2]            # links folder holds no .json
+
+    confs = json_confs(tmp_path / "sub-json" / (T1 + ".json"))
+    assert len(confs) == 4 and confs[1]["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"] == U1
+    other = json_confs(tmp_path / "sub-json" / (T2 + ".json"))
+    assert other[1]["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"] == U2
+    assert oct(os.stat(tmp_path / "sub-json" / (T1 + ".json")).st_mode & 0o777) == "0o644"
+
+
+def test_json_second_run_rewrites_nothing_and_a_new_uuid_rewrites_it(tmp_path):
+    clients = {"a": {"uuid": U1, "token": T1}}
+    run_publish(tmp_path, clients, {"a": U1}, json=True)
+    assert run_publish(tmp_path, clients, {"a": U1}, json=True)["json_written"] == 0
+    assert run_publish(tmp_path, clients, {"a": U2}, json=True)["json_written"] == 1
+
+
+def test_revoked_clients_lose_their_json_but_foreign_files_stay(tmp_path):
+    clients = {"a": {"uuid": U1, "token": T1}, "b": {"uuid": U2, "token": T2}}
+    run_publish(tmp_path, clients, {"a": U1, "b": U2}, json=True)
+    (tmp_path / "sub-json" / "notes.txt").write_text("keep me")
+    res = run_publish(tmp_path, clients, {"a": U1}, json=True)
+    assert res["json_removed"] == 1
+    assert sorted(os.listdir(tmp_path / "sub-json")) == [T1 + ".json", "notes.txt"]
+
+
+def test_turning_json_off_cleans_up_what_it_wrote(tmp_path):
+    clients = {"a": {"uuid": U1, "token": T1}}
+    run_publish(tmp_path, clients, {"a": U1}, json=True)
+    run_publish(tmp_path, clients, {"a": U1}, json=False)
+    assert os.listdir(tmp_path / "sub-json") == []
+
+
+def test_json_is_pushed_to_its_own_target(tmp_path):
+    calls = []
+
+    class Done:
+        returncode, stderr = 0, ""
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return Done()
+
+    run_publish(tmp_path, {"a": {"uuid": U1, "token": T1}}, {"a": U1}, run=run, json=True,
+                push=["sub@host:/var/www/sub/s/"])
+    assert [c[-1] for c in calls] == ["sub@host:/var/www/sub/s/", "sub@host:/var/www/sub/json/"]
+    assert calls[1][-2] == str(tmp_path / "sub-json") + "/"
+
+
+def test_failed_json_push_raises_after_everything_was_written(tmp_path):
+    class Failed:
+        returncode, stderr = 23, "denied"
+
+    def run(cmd, **kw):
+        return Failed() if cmd[-1].endswith("/json/") else type("Ok", (), {"returncode": 0, "stderr": ""})()
+
+    with pytest.raises(sub.SubscriptionError) as err:
+        run_publish(tmp_path, {"a": {"uuid": U1, "token": T1}}, {"a": U1}, run=run, json=True,
+                    push=["sub@host:/var/www/sub/s/"])
+    assert "/json/" in str(err.value) and "denied" in str(err.value)
+    assert os.listdir(tmp_path / "sub-json") == [T1 + ".json"]
 
 
 # ---------------- integration with core.xray ----------------

@@ -22,7 +22,8 @@
     "ecs_subnets": [],
     "uplink_get": true,
     "xmux": false,
-    "sess_key": ""
+    "sess_key": "",
+    "json": true
   },
   "clients": {}
 }

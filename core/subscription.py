@@ -191,8 +191,8 @@ def build_extra(server: Dict, cfg: Dict) -> Dict:
     if cfg["sess_key"]:
         extra.update({"sessionPlacement": "cookie", "sessionKey": cfg["sess_key"]})
     if cfg["xmux"]:
-        extra["xmux"] = {"maxConcurrency": "16-32", "hMaxRequestTimes": "600-900",
-                         "hMaxReusableSecs": "900-1800", "hKeepAlivePeriod": 25}
+        extra["xmux"] = {"cMaxReuseTimes": "0", "maxConnections": "1", "hKeepAlivePeriod": 0,
+                         "hMaxRequestTimes": "400-600", "hMaxReusableSecs": "120-180"}
     if cfg["uplink_get"]:
         extra.update({"uplinkHTTPMethod": "GET", "uplinkDataPlacement": "header",
                       "uplinkDataKey": "X-Upload-Token", "uplinkChunkSize": 4096,
@@ -292,7 +292,7 @@ def _proxy_outbound(tag: str, xray_uuid: str, addr: str, host: str, server: Dict
                                 "users": [{"id": xray_uuid, "encryption": server["encryption"]}]}]},
         "streamSettings": {
             "network": "xhttp", "security": "tls",
-            "tlsSettings": {"serverName": host, "fingerprint": "chrome", "alpn": ["h2"]},
+            "tlsSettings": {"serverName": host, "fingerprint": "firefox", "alpn": ["h2", "http/1.1"]},
             "xhttpSettings": {"path": server["path"], "host": host, "mode": "packet-up",
                               "extra": json.loads(json.dumps(extra))},
         },
@@ -300,7 +300,7 @@ def _proxy_outbound(tag: str, xray_uuid: str, addr: str, host: str, server: Dict
 
 
 def _full_config(remarks: str, outbounds: List[Dict], auto: bool, cfg: Dict) -> Dict:
-    sniffing = {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}
+    sniffing = {"enabled": True, "destOverride": ["http", "tls", "quic"]}
     rules: List[Dict] = [{"type": "field", "ip": ["77.88.8.8/32"], "outboundTag": "direct"}]
     if cfg["direct"]:
         rules.append({"type": "field", "domain": list(cfg["direct"]), "outboundTag": "direct"})

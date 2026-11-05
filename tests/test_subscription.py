@@ -104,7 +104,8 @@ def test_extra_defaults_and_options(tmp_path):
 
     full = sub.build_extra(SERVER, cfg_for(tmp_path, sess_key="sk", xmux=True, uplink_get=True))
     assert full["sessionKey"] == "sk" and full["sessionPlacement"] == "cookie"
-    assert full["xmux"]["maxConcurrency"] == "16-32"
+    assert full["xmux"] == {"cMaxReuseTimes": "0", "maxConnections": "1", "hKeepAlivePeriod": 0,
+                            "hMaxRequestTimes": "400-600", "hMaxReusableSecs": "120-180"}
     assert full["uplinkHTTPMethod"] == "GET" and full["scMaxEachPostBytes"] == 16384
 
 
@@ -352,6 +353,7 @@ def test_profile_carries_the_client_identity_the_transport_and_no_policy(tmp_pat
     assert user == {"id": U1, "encryption": SERVER["encryption"]}
     ss = ob["streamSettings"]
     assert ss["network"] == "xhttp" and ss["tlsSettings"]["serverName"] == "cdn.test"
+    assert ss["tlsSettings"]["fingerprint"] == "firefox" and ss["tlsSettings"]["alpn"] == ["h2", "http/1.1"]
     xs = ss["xhttpSettings"]
     assert xs["path"] == SERVER["path"] and xs["host"] == "cdn.test" and xs["mode"] == "packet-up"
     assert xs["extra"]["xPaddingKey"] == "k5e9394" and xs["extra"]["uplinkHTTPMethod"] == "GET"
@@ -359,6 +361,7 @@ def test_profile_carries_the_client_identity_the_transport_and_no_policy(tmp_pat
     assert "policy" not in conf                                   # no app-side bufferSize / levels
     ports = {(i["protocol"], i["port"]) for i in conf["inbounds"]}
     assert ports == {("socks", 10808), ("http", 10809)}           # the ports INCY expects
+    assert all("routeOnly" not in i["sniffing"] for i in conf["inbounds"])
 
 
 def test_routing_sends_ru_domains_direct_and_drops_quic(tmp_path):

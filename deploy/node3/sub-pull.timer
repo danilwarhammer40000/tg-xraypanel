@@ -1,0 +1,9 @@
+[Unit]
+Description=Pull subscriptions from trust every 15 s
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15s
+AccuracySec=1s
+RandomizedDelaySec=2
+[Install]
+WantedBy=timers.target

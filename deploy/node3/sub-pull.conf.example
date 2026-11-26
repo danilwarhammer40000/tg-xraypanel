@@ -1,0 +1,4 @@
+# /etc/sub-pull.conf на ноде 3
+AGE_PUB=age1...публичный ключ получателя (тот же, что subscription.pull.age_pub в боте)
+BASE=http://ADDRESS_OF_TRUST/pull
+XRAY_PORT=8450

@@ -1,0 +1,5 @@
+[Unit]
+Description=Pull subscriptions from trust
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sub-pull.sh

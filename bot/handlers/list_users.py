@@ -24,7 +24,7 @@ from bot.states import AdminMessage, ExtendUser, SetTelegramId
 from core.dates import is_expired
 from core.db import delete_user, get_followers, get_user, list_users, unlink_user, update_user
 from core.connect import primary_link
-from core.xray import xray_block
+from core.xray import get_plan, xray_block
 
 router = Router()
 log = logging.getLogger(__name__)
@@ -162,6 +162,8 @@ async def user_actions_menu(call: CallbackQuery):
 
     # Admin-only: Xray and the manual tariff (a follower's tariff is its leader's).
     rows.append([InlineKeyboardButton(text="🛰 Xray", callback_data=f"act_xray:{username}")])
+    plan_label = "🛡 План: каскады" if get_plan(username) == "cascade" else "🛡 План: обычный"
+    rows.append([InlineKeyboardButton(text=plan_label, callback_data=f"act_plan:{username}")])
     if not linked_to:
         rows.append([InlineKeyboardButton(text="💰 Тариф", callback_data=f"act_tariff:{username}")])
 

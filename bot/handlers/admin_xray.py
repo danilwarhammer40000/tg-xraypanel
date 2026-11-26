@@ -164,3 +164,24 @@ async def xray_new_apply(call: CallbackQuery):
     if block:
         await call.message.answer(block, parse_mode="HTML")
     await call.answer()
+
+
+@router.callback_query(F.data.startswith("act_plan:"))
+async def plan_toggle(call: CallbackQuery):
+    if not await admin_only(call):
+        return
+    username = call.data.split(":", 1)[1]
+    new = None if xray.get_plan(username) == "cascade" else "cascade"
+
+    try:
+        xray.set_plan(username, new)
+    except Exception as e:
+        await call.answer(f"Не получилось: {e}"[:190], show_alert=True)
+        return
+
+    error = await _sync_now()
+    text = f"🛡 {username}: подписка «{'каскады' if new else 'обычная'}»."
+    if error:
+        text += "\n⚠️ " + error
+    await call.message.answer(text)
+    await call.answer()

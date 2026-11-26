@@ -11,3 +11,6 @@ sub-out/
 *.before_restore
 xray.json
 xray.json.pre-adopt-*
+
+# local backups
+*.bak-*

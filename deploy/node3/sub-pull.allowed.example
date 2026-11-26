@@ -1,0 +1,2 @@
+# /etc/sub-pull.allowed на ноде 3 - ПУБЛИЧНЫЙ ключ подписи (/root/pull-sign.pub с trust), с префиксом "pull "
+pull ssh-ed25519 AAAA...публичный_ключ pull-sign

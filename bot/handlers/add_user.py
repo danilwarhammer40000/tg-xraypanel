@@ -2,6 +2,7 @@
 Owns: AddUser.username/password/days/manual_date,
 AddUserMulti.username/password/days/manual_date/continue_choice/done_actions.
 """
+import asyncio
 from datetime import datetime, timedelta
 
 from aiogram import Router, F
@@ -24,6 +25,7 @@ from bot.states import AddUser, AddUserMulti
 from core.dates import add_calendar_months, utcnow_naive
 from core.db import DuplicateUsernameError, add_user, get_user
 from core.connect import primary_link
+from core import xray
 from core.invite import build_invite_link, generate_invite_token
 
 router = Router()
@@ -80,6 +82,7 @@ async def menu_add(msg: Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👤 Одного", callback_data="addmode:single")],
         [InlineKeyboardButton(text="👥 Несколько", callback_data="addmode:multi")],
+        [InlineKeyboardButton(text="🛡 Каскады", callback_data="addmode:cascade")],
     ])
     await msg.answer("Сколько клиентов добавляем?", reply_markup=kb)
 
@@ -91,6 +94,17 @@ async def add_mode_single(call: CallbackQuery, state: FSMContext):
 
     await state.set_state(AddUser.username)
     await call.message.answer("Enter username:", reply_markup=cancel_kb)
+    await call.answer()
+
+
+@router.callback_query(F.data == "addmode:cascade")
+async def add_mode_cascade(call: CallbackQuery, state: FSMContext):
+    if not await admin_only(call):
+        return
+
+    await state.set_state(AddUser.username)
+    await state.update_data(plan="cascade")
+    await call.message.answer("🛡 Клиент с подпиской «Каскады». Enter username:", reply_markup=cancel_kb)
     await call.answer()
 
 
@@ -167,6 +181,15 @@ async def finalize_add_user(msg: Message, state: FSMContext, expires_at):
         return
 
     await run_sync()
+
+    if data.get("plan"):
+        # The Xray client (UUID + token) only appears during the sync above, so the plan is set after it,
+        # then a second sync republishes the subscription files (Xray itself is not restarted).
+        try:
+            await asyncio.get_event_loop().run_in_executor(None, xray.set_plan, username, data["plan"])
+            await run_sync()
+        except Exception as e:
+            await msg.answer(f"⚠️ План не записан: {e}")
 
     link = primary_link(username)
 

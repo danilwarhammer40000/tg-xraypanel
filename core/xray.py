@@ -311,7 +311,18 @@ def merge_clients(config: Dict, desired: Dict[str, str]) -> Tuple[Dict, bool]:
     new_managed = {(c["email"], c["id"]) for c in managed}
 
     inbound_settings["clients"] = keep + managed
-    return new_cfg, old_managed != new_managed or len(keep) != len(unmanaged)
+
+    # Extra inbounds tagged "turbo" (a second XHTTP entry for the Turboflare route) get the same clients.
+    turbo_changed = False
+    for other in new_cfg.get("inbounds", []):
+        if other is inbound or other.get("tag") not in ("turbo", "reality") or other.get("protocol") != "vless":
+            continue
+        other_settings = other.setdefault("settings", {})
+        wanted = json.loads(json.dumps(inbound_settings["clients"]))
+        if other_settings.get("clients") != wanted:
+            other_settings["clients"] = wanted
+            turbo_changed = True
+    return new_cfg, old_managed != new_managed or len(keep) != len(unmanaged) or turbo_changed
 
 
 def apply_identity(config: Dict, ident: Dict) -> Tuple[Dict, bool]:
@@ -472,6 +483,33 @@ def rotate_client(username: str) -> str:
         clients[username] = c
         return {"uuid": c["uuid"]}
     return _mutate(username, go)["uuid"]
+
+
+# ---------------- subscription plan (one field of the client record) ----------------
+
+PLANS = ("cascade",)
+
+
+def get_plan(username: str):
+    """The client's subscription plan ("cascade") or None for the regular one."""
+    return (load_store().get("clients", {}).get(username) or {}).get("plan") or None
+
+
+def set_plan(username: str, plan) -> None:
+    """Sets (or clears, plan=None) the plan. The client must already exist in xray.json."""
+    if plan is not None and plan not in PLANS:
+        raise ValueError(f"unknown plan {plan!r}")
+
+    def go(clients):
+        c = clients.get(username)
+        if not c:
+            raise ValueError("client not found in xray.json")
+        if plan:
+            c["plan"] = plan
+        else:
+            c.pop("plan", None)
+        return {}
+    _mutate(username, go)
 
 
 # ---------------- config + service ----------------

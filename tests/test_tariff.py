@@ -90,7 +90,8 @@ def test_clear_returns_to_the_automatic_price(world):
     assert world.users["anna"]["custom_rate"] is None
 
 
-def test_set_moves_last_renewal_rate_so_no_true_up_is_offered(world):
+def test_set_moves_last_renewal_rate_so_no_true_up_is_offered(world, monkeypatch):
+    monkeypatch.setattr(payment, "RATE_GAP_ENABLED", True)
     leader_with_followers(world, expires_at="2099-01-01", last_renewal_rate=100)
 
     # contrast: a raw higher price WOULD open the "доплатить разницу" offer ...
@@ -103,12 +104,23 @@ def test_set_moves_last_renewal_rate_so_no_true_up_is_offered(world):
     assert payment.calc_rate_gap("anna") is None
 
 
-def test_clear_also_settles_last_renewal_rate(world):
+def test_clear_also_settles_last_renewal_rate(world, monkeypatch):
+    monkeypatch.setattr(payment, "RATE_GAP_ENABLED", True)
     leader_with_followers(world, expires_at="2099-01-01", last_renewal_rate=300)
     tariff.set_custom_rate("anna", 300)
     auto = tariff.clear_custom_rate("anna")
     assert world.users["anna"]["last_renewal_rate"] == auto
     assert payment.calc_rate_gap("anna") is None
+
+
+def test_rate_gap_is_off_by_default_but_price_still_changes(world):
+    leader_with_followers(world, expires_at="2099-01-01", last_renewal_rate=100)
+    world.users["anna"]["custom_rate"] = 200
+    assert payment.RATE_GAP_ENABLED is False
+    assert payment.calc_rate_gap("anna") is None
+    assert payment.calc_topup_amount("anna") is None
+    assert payment.calc_recalculated_expiry("anna") is None
+    assert payment.calc_monthly_price("anna")[0] == 200
 
 
 # ---------------- guard rails ----------------

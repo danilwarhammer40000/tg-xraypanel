@@ -14,6 +14,11 @@ DEVICES_PER_LINK = 1
 BASE_PRICE_PER_MONTH = PRICE_PER_DEVICE
 EXTRA_LINK_SURCHARGE = PRICE_PER_DEVICE
 
+# False: бот не предлагает "доплатить разницу" и не пересчитывает срок при
+# смене числа ведомых. Новая цена действует со следующего продления;
+# доплаты за текущий срок админ контролирует сам.
+RATE_GAP_ENABLED = False
+
 
 def devices_word(n: int) -> str:
     """"1 устройство", "2 устройства", "5 устройств": the right Russian plural for `n`."""
@@ -206,6 +211,9 @@ def calc_rate_gap(username: str):
     quietly benefit at their next renewal. This only surfaces when they'd
     otherwise be getting MORE service than they paid for.
     """
+    if not RATE_GAP_ENABLED:
+        return None
+
     from core.dates import is_expired, parse_expiry, utcnow_naive
     from core.db import get_user
 
